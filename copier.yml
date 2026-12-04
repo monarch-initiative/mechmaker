@@ -1352,8 +1352,17 @@ tabular_layout:
 python_min:
   type: str
   help: Minimum Python version
-  choices: ["3.11", "3.12", "3.13"]
+  choices: ["3.11", "3.12", "3.13", "3.14"]
   default: "3.11"
+
+# Every Python the QC workflow tests: python_min through the newest stable
+# CPython. When a new Python is released, raise the end of the range here
+# and add it to python_min's choices.
+python_versions:
+  type: yaml
+  when: false
+  default: >-
+    [{% for v in range(python_min.split('.')[1] | int, 15) %}"3.{{ v }}"{{ ", " if not loop.last }}{% endfor %}]
 
 # ---------------------------------------------------------------- computed
 

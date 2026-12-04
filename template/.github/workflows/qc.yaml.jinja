@@ -120,3 +120,32 @@ jobs:
           # shellcheck disable=SC2086
           just validate-changed $FILES
 {% endraw %}
+  # `just qc` on every Python the Mech supports, from requires-python to the
+  # newest release. The qc job above stays the required check.
+  python:
+    name: qc on Python ${{ '{{' }} matrix.python {{ '}}' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: {{ python_versions | tojson }}
+    env:
+      UV_PYTHON: ${{ '{{' }} matrix.python {{ '}}' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+
+      - name: Install just
+        run: uv tool install rust-just
+
+      - name: Install
+        run: just install
+
+      - name: Offline gates
+        run: just qc

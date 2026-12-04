@@ -14,6 +14,14 @@ jobs:
     # test-generated installs six Mechs and a Coordinator over the network; a hung
     # install stops here.
     timeout-minutes: 60
+    # Every Python from requires-python to the newest release. UV_PYTHON
+    # reaches the Mechs test-generated installs, so they run on it too.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
         with:

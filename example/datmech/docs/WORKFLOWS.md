@@ -13,7 +13,7 @@ its secrets, and adapting its prompt.
 
 | Workflow | What it does |
 |---|---|
-| `qc.yaml` | The required check. Runs `just qc`. On a pull request, also checks terms and quotes for the records it changes, fails a curation PR that touches other files (the `scope-override` label allows it), and warns when a changed record has no new history record. |
+| `qc.yaml` | The required check. Runs `just qc`. On a pull request, also checks terms and quotes for the records it changes, fails a curation PR that touches other files (the `scope-override` label allows it), and warns when a changed record has no new history record. A second job runs `just qc` on every Python from 3.11 to 3.14. |
 
 ## No agent
 
