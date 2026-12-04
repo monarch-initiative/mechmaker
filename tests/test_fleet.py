@@ -151,6 +151,11 @@ def test_coordinator_workflows_follow_answers(tmp_path):
     assert sorted(p.name for p in (dest / ".github" / "workflows").iterdir()) == ["qc.yaml"]
 
 
+def test_coordinator_qc_runs_on_every_supported_python(coordinator):
+    qc = yaml.safe_load((coordinator / ".github" / "workflows" / "qc.yaml").read_text())
+    assert qc["jobs"]["python"]["strategy"]["matrix"]["python"] == ["3.11", "3.12", "3.13", "3.14"]
+
+
 def test_coordinator_needs_a_fleet_name(tmp_path):
     with pytest.raises(Exception, match="Fleet's name"):
         render(tmp_path / "c", {**BASE, "kind": "coordinator"})

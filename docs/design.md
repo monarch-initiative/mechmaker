@@ -449,7 +449,8 @@ policy its creators must choose deliberately.
 CI requires. A fresh Mech passes it. `just qc-full` adds live checks of
 every term and quote. Answers from ontology services and copies of cited
 sources are committed, so the offline checks give the same result
-everywhere.
+everywhere. The `qc` workflow also runs `just qc` on every Python from the
+Mech's `python_min` to the newest release.
 
 **Rationale.** A check that passes on one machine and fails on another, or
 fails because a service is down, teaches people to ignore it.

@@ -459,6 +459,15 @@ def test_identity_adapter_checks_a_picked_ontology_with_its_prefix(tmp_path, ada
         adapter.startswith("bioportal:"))
 
 
+@pytest.mark.parametrize("python_min,versions", [("3.11", ["3.11", "3.12", "3.13", "3.14"]),
+                                                ("3.13", ["3.13", "3.14"])])
+def test_qc_runs_on_every_supported_python(tmp_path, python_min, versions):
+    dest = render(tmp_path / "out", {**SCENARIOS["minimal"], "python_min": python_min})
+    qc = yaml.safe_load((dest / ".github" / "workflows" / "qc.yaml").read_text())
+    assert qc["jobs"]["python"]["strategy"]["matrix"]["python"] == versions
+    assert f'requires-python = ">={python_min}"' in (dest / "pyproject.toml").read_text()
+
+
 def test_an_extra_cannot_name_another_adapter_for_the_identity_prefix(tmp_path):
     extra = {"prefix": "PO", "root": "PO:0025131", "root_label": "plant anatomical entity",
              "noun": "plant structure"}
