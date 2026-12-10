@@ -43,6 +43,27 @@ evidence:
 - `REFUTE` evidence is kept. A record that shows disagreement is better
   than one that hides it. Open a `CONTROVERSY` discussion.
 - No source found? Say so. Open a `KNOWLEDGE_GAP` discussion. Do not reach.
+- Only the abstract is cached, and the claim needs the paper? Add a
+  `full_text_request` to the item (see below) for someone with the full text.
+
+### Full-text requests
+
+```yaml
+    full_text_request:
+      reason: VERIFY_SNIPPET_IN_CONTEXT   # or FIND_SUPPORT, CHECK_FIGURES_TABLES
+      note: <what to look for>
+      requested_by: <login or agent>       # optional
+```
+
+Only the request is stored. Whether the full text is available is never
+written in a record; it is worked out from `references_cache/` and shown on
+the record page as a badge, such as "abstract only · closed" or "full text ·
+green OA · CC-BY". `just full-text-requests` lists every request with that
+badge and a state: `resolved` (the snippet validates against cached full text
+or a signed excerpt: remove the request), `read` (full text is cached: read
+it), `refetch` (open access but not cached: `--refetch` tries again), `needs
+access`, `not cached`, or `unobtainable`. Set `status: UNOBTAINABLE` when no
+one can get the paper, so it stops being retried.
 
 ## Terms
 

@@ -17,7 +17,10 @@ text from the schema:
   - any other object is a card, titled by its preferred term or name, with
     its quotes in view; so is every curated mention (a preferred_term);
   - evidence is a quote card: source, title, support, snippet; the
-    description's own evidence folds under the description;
+    description's own evidence folds under the description; a cached
+    paper's card says how much of it the cache holds (e.g. "abstract only
+    · closed"), worked out from references_cache/ (see fulltext.py), and
+    shows any full-text request;
   - discussions are cards with their kind and status;
   - curation history is a table, folded away;
   - every point, bounding box, line and area in the record (the objects
@@ -47,8 +50,9 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
 from . import shapes, site
+from .fulltext import availability
 from .paths import MECH_NAME, PACKAGE_DIR, PAGES_DIR, RECORD_NOUN, REPO_ROOT, REPO_URL, SCHEMA_PATH, SLUG
-from .validate import iter_records, load
+from .validate import cached_meta, iter_records, load
 
 CURIE_BASES = {
     "PMID": "https://pubmed.ncbi.nlm.nih.gov/",
@@ -191,14 +195,31 @@ def evidence_list(items_: list) -> Markup:
         tags = [badge(e["supports"], "support")]
         if e.get("evidence_source"):
             tags.append(badge(e["evidence_source"], "source"))
+        access = availability(cached_meta(ref))
+        if access:
+            tags.append(Markup('<span class="badge access" title="{}">{}</span>').format(
+                "What references_cache/ holds of this source", access))
         body = []
         if e.get("snippet"):
             body.append(Markup("<blockquote>{}</blockquote>").format(e["snippet"]))
         if e.get("explanation"):
             body.append(Markup('<p class="explanation">{}</p>').format(e["explanation"]))
+        if e.get("full_text_request"):
+            body.append(full_text_request(e["full_text_request"]))
         out.append(Markup('<div class="quote"><div class="quote-head">{} {}</div>{}</div>').format(
             Markup(" ").join(head), Markup(" ").join(tags), Markup("").join(body)))
     return Markup('<div class="quotes">{}</div>').format(Markup("").join(out))
+
+
+def full_text_request(req: dict) -> Markup:
+    """A full-text request, as one line under its quote."""
+    what = "Full text unobtainable" if req.get("status") == "UNOBTAINABLE" else "Full text requested"
+    parts = [Markup("{}:").format(what), badge(req["reason"])]
+    if req.get("note"):
+        parts.append(escape(req["note"]))
+    if req.get("requested_by"):
+        parts.append(Markup("({})").format(req["requested_by"]))
+    return Markup('<p class="ft-request">{}</p>').format(Markup(" ").join(parts))
 
 
 def card_title(v: dict) -> tuple[str | None, str | None]:

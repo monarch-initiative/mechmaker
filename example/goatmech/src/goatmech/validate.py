@@ -139,8 +139,8 @@ def _fetcher():
     return ReferenceFetcher(config)
 
 
-def cached_title(reference: str) -> str | None:
-    """The title linkml-reference-validator cached for a reference, if any.
+def cached_meta(reference: str) -> dict | None:
+    """The front matter linkml-reference-validator cached for a reference, if any.
 
     The validator's own normalization finds the file: pmid:1 is cached as PMID_1.md.
     """
@@ -156,7 +156,12 @@ def cached_title(reference: str) -> str | None:
         meta = yaml.safe_load(front) or {}
     except yaml.YAMLError:
         return None
-    title = meta.get("title")
+    return meta if isinstance(meta, dict) else None
+
+
+def cached_title(reference: str) -> str | None:
+    """The title linkml-reference-validator cached for a reference, if any."""
+    title = (cached_meta(reference) or {}).get("title")
     return str(title) if title else None
 
 

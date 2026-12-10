@@ -214,6 +214,14 @@ and a snippet copied word for word from it.
   `description_evidence`, or stated with evidence in a section.
 - **No source, no claim.** A gap is recorded as a `KNOWLEDGE_GAP`
   discussion, not filled from memory.
+- **Request full text; never record its availability.** When only an
+  abstract is cached and a claim needs the paper, its evidence item carries
+  a `full_text_request` (a `reason`, a `note`, who asked, and `OPEN` or
+  `UNOBTAINABLE`). Whether the full text is available is worked out from the
+  reference's cache entry when pages render and when
+  `just full-text-requests` runs, never written into a record, where it
+  would go stale. A request is resolved when its snippet validates against
+  cached full text or a signed excerpt; that is worked out too.
 - **Leads are not sources.** A deep-research report, a news lead, a
   database row or a knowledge graph edge points to sources. None is cited.
   Fetch and quote the primary source it points to.
@@ -232,7 +240,11 @@ source's title and that a cited title matches the source;
 `references_cache/`.
 
 **How Mechs adapt it.** The kinds of evidence, the reference types and how
-evidence is graded belong to each Mech's data model. A Mech about livestock
+evidence is graded belong to each Mech's data model. The
+`full_text_request` slot and its enums are the same in every Mech, so
+requests can be collected across Mechs; a Mech with a private full-text
+store (signed excerpts from a claimstore, a Zotero library) adds its own
+steps to `just full-text-requests`, after the public ones. A Mech about livestock
 breeds may cite breed standards and field studies; one about software may
 quote files in a repository at a pinned commit; one about disease cites
 papers by PMID.
