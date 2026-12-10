@@ -75,11 +75,60 @@ snippet to appear in it verbatim.
 
 - **Snippet not found.** Your quote differs from the source. Fetch again and
   copy. If the text is in the full paper but only the abstract is cached,
-  quote the abstract or find an open-access copy. Do not paraphrase.
+  quote the abstract or find an open-access copy. Do not paraphrase. If the
+  claim still needs the paper, add a full-text request (below).
 - **Reference not found.** The identifier is wrong. Search PubMed for the
   title. Never adjust digits until something resolves.
 - **Unknown prefix.** The reference type is not supported by the validator.
   Use a PMID or DOI for the same work.
+
+## When the claim needs the full text
+
+Only an abstract is cached for many papers. When a claim needs more than
+the abstract gives, add a `full_text_request` to its evidence item, so
+someone with the full text can check it:
+
+```yaml
+- reference: PMID:<n>
+  supports: SUPPORT
+  snippet: <verbatim, from the abstract>
+  full_text_request:
+    reason: VERIFY_SNIPPET_IN_CONTEXT
+    note: <what to look for>
+    requested_by: <your harness name>
+    claims_to_check:
+      - <a specific claim the full text should settle>
+```
+
+`claims_to_check` is optional: list each specific claim the reader should
+check against the full text, one per entry, written so it can be found or
+refuted. Each becomes a target for an excerpt.
+
+| `reason` | When |
+|---|---|
+| `VERIFY_SNIPPET_IN_CONTEXT` | The snippet is quoted, but its context (the population, the condition, a caveat) needs checking. |
+| `FIND_SUPPORT` | The abstract does not state the claim; the paper likely does. |
+| `CHECK_FIGURES_TABLES` | The claim rests on a figure or table. |
+
+Never write whether the full text is available (no `full_text_unavailable`
+flag): that is worked out from the reference's entry in `references_cache/`
+(its `content_type`, `oa_status`, `license`, `full_text_attempted`), and
+shown as a badge on the record page, such as "abstract only · closed".
+Nor is a request ever marked resolved: it is resolved when its snippet
+matches a signed excerpt or, for `VERIFY_SNIPPET_IN_CONTEXT` only, validates
+against cached full text. A `FIND_SUPPORT` or `CHECK_FIGURES_TABLES` request
+stays open until someone acts on it: a cached full text does not mean anyone
+found the support or checked the figures.
+
+```bash
+just full-text-requests             # every request, with its badge and state
+just full-text-requests --refetch   # retry the open-access fetch where it may have missed
+```
+
+Remove a request listed as `resolved`. Read the full text of one listed as
+`read` and act on it: add the snippet that supports the claim, or check the
+figure or table, then remove the request. Set `status: UNOBTAINABLE` on one no one can get, so it is not
+retried.
 
 ## When no source exists
 

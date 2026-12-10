@@ -128,6 +128,11 @@ validate-changed *files:
     fi
     uv run linkml-reference-validator validate data "$@" --schema {{schema}} --target-class {{record_class}} --config {{ref_config}} --no-full-text
 
+# Every full_text_request, triaged against references_cache/: resolved, read,
+# refetch, needs access. Offline; --refetch retries the open-access fetch.
+full-text-requests *args:
+    uv run python -m {{slug}}.fulltext "$@"
+
 # Fetch a reference into references_cache/ and print it. Read it before quoting it.
 fetch-reference ref:
     uv run linkml-reference-validator lookup "$1" --config {{ref_config}}

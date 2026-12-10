@@ -170,6 +170,41 @@ classes:
       - evidence_source
       - snippet
       - explanation
+      - full_text_request
+
+  FullTextRequest:
+    description: >-
+      A request for someone with the full text to check this evidence. Only
+      the request is stored. Whether the full text is available is never
+      written here: it is worked out from the reference's entry in
+      references_cache/ when pages render and when `just full-text-requests`
+      runs. A request is resolved when its snippet matches a signed excerpt
+      or, for VERIFY_SNIPPET_IN_CONTEXT only, validates against cached full
+      text; that is worked out too, never stored, and the request is then
+      removed. FIND_SUPPORT and CHECK_FIGURES_TABLES stay open until someone
+      acts on them: a cached full text does not mean anyone found the
+      support or checked the figures.
+    attributes:
+      reason:
+        range: FullTextRequestReason
+        required: true
+        description: What the full text is needed for.
+      note:
+        description: What to look for, in a sentence.
+      requested_by:
+        description: GitHub login of the person, or harness name of the agent, who asked.
+      claims_to_check:
+        multivalued: true
+        description: >-
+          Specific claims the curator or agent with the full text should check
+          against it, one per entry. Each is a target for an excerpt.
+        examples:
+          - value: The 4.9% incidence is for children under 5 in the Flint ZIP codes.
+      status:
+        range: FullTextRequestStatus
+        description: >-
+          OPEN, or UNOBTAINABLE once no one can get the full text, so it is not
+          retried. Absent means OPEN.
 
   CurationEvent:
     description: >-
@@ -337,6 +372,12 @@ slots:
       - linkml:excerpt
   explanation:
     description: How the quote bears on the claim.
+  full_text_request:
+    range: FullTextRequest
+    inlined: true
+    description: >-
+      Set when the claim needs someone with the full text to check it. See
+      `just full-text-requests`.
   creation_date:
     range: date
     description: Date the record was created. Stable after first set.
@@ -414,6 +455,27 @@ enums:
         description: Anyone can download the files, with no account or key.
       REGISTRATION_REQUIRED:
         description: The files need an account, a key or an agreement.
+
+  FullTextRequestReason:
+    description: What a full-text request needs the full text for.
+    permissible_values:
+      VERIFY_SNIPPET_IN_CONTEXT:
+        description: Read the snippet in context, to confirm it says what the claim needs.
+      FIND_SUPPORT:
+        description: Find a quote that supports the claim, which the abstract lacks.
+      CHECK_FIGURES_TABLES:
+        description: Check a figure or table that the claim rests on.
+
+  FullTextRequestStatus:
+    description: >-
+      Where a full-text request stands. There is no RESOLVED: whether a
+      request is resolved is worked out by `just full-text-requests`, not
+      stored.
+    permissible_values:
+      OPEN:
+        description: Waiting for someone with the full text.
+      UNOBTAINABLE:
+        description: No one can get the full text. Not retried.
 
   CurationActionEnum:
     description: Kind of change recorded in a CurationEvent.

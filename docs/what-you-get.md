@@ -64,6 +64,7 @@ just new-record ...  # start a record
 just new-history ... # log a curation session
 just add-evidence ... # add a quote to a record, checked against its source first
 just fill-titles     # fill in source titles from the cache, where they are missing
+just full-text-requests # the claims waiting for someone with the full text, and where each stands
 just convert ...     # run a conversion script: DRAFT records from an existing knowledge base
 just report          # count what is in the knowledge base
 just compliance      # completeness per record, lowest first
