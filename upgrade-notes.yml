@@ -256,5 +256,8 @@
     VERIFY_SNIPPET_IN_CONTEXT}` (or the reason the item's notes give), any
     specific claim the notes say to check goes in `claims_to_check`, and
     the flag is dropped, since the cache says whether full text is there.
-    Remove the field from the schema, add a curation_history event to each
+    A migrated FIND_SUPPORT or CHECK_FIGURES_TABLES request stays open
+    even when full text is cached; only a signed excerpt, or for
+    VERIFY_SNIPPET_IN_CONTEXT a snippet validating against cached full
+    text, resolves one. Remove the field from the schema, add a curation_history event to each
     record changed, and run `just full-text-requests` and `just qc`.

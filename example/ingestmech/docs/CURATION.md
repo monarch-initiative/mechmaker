@@ -61,9 +61,11 @@ Only the request is stored. Whether the full text is available is never
 written in a record; it is worked out from `references_cache/` and shown on
 the record page as a badge, such as "abstract only · closed" or "full text ·
 green OA · CC-BY". `just full-text-requests` lists every request with that
-badge, its `claims_to_check` under it, and a state: `resolved` (the snippet validates against cached full text
-or a signed excerpt: remove the request), `read` (full text is cached: read
-it), `refetch` (open access but not cached: `--refetch` tries again), `needs
+badge, its `claims_to_check` under it, and a state: `resolved` (the snippet matches a signed excerpt, or, for
+`VERIFY_SNIPPET_IN_CONTEXT` only, validates against cached full text: remove
+the request), `read` (full text is cached: read it and act on the request;
+a `FIND_SUPPORT` or `CHECK_FIGURES_TABLES` request stays open until someone
+does), `refetch` (open access but not cached: `--refetch` tries again), `needs
 access`, `not cached`, or `unobtainable`. Set `status: UNOBTAINABLE` when no
 one can get the paper, so it stops being retried.
 

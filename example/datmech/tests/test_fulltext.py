@@ -79,6 +79,18 @@ def test_states(record, valid, states):
     assert [fulltext.state(r, lambda s, ref: Result(valid)) for r in fulltext.collect([record])] == states
 
 
+@pytest.mark.parametrize("reason,expected", [
+    ("VERIFY_SNIPPET_IN_CONTEXT", "resolved"),
+    ("FIND_SUPPORT", "read"),  # cached full text alone does not mean anyone found the support
+    ("CHECK_FIGURES_TABLES", "read"),
+])
+def test_only_verify_requests_resolve_on_cached_full_text(reason, expected):
+    req = fulltext.Request(Path("x"), "evidence[0]", "PMID:1", "A quote.", reason, None, "OPEN",
+                           CACHE["PMID:1"])
+    assert fulltext.state(req, lambda s, r: Result(True)) == expected
+    assert fulltext.state(req, lambda s, r: Result(True), lambda s, r: True) == "resolved"  # signed
+
+
 class Validator:
     def __init__(self, config):
         pass

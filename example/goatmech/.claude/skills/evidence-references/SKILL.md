@@ -115,7 +115,10 @@ flag): that is worked out from the reference's entry in `references_cache/`
 (its `content_type`, `oa_status`, `license`, `full_text_attempted`), and
 shown as a badge on the record page, such as "abstract only · closed".
 Nor is a request ever marked resolved: it is resolved when its snippet
-validates against cached full text or a signed excerpt.
+matches a signed excerpt or, for `VERIFY_SNIPPET_IN_CONTEXT` only, validates
+against cached full text. A `FIND_SUPPORT` or `CHECK_FIGURES_TABLES` request
+stays open until someone acts on it: a cached full text does not mean anyone
+found the support or checked the figures.
 
 ```bash
 just full-text-requests             # every request, with its badge and state
@@ -123,7 +126,8 @@ just full-text-requests --refetch   # retry the open-access fetch where it may h
 ```
 
 Remove a request listed as `resolved`. Read the full text of one listed as
-`read`. Set `status: UNOBTAINABLE` on one no one can get, so it is not
+`read` and act on it: add the snippet that supports the claim, or check the
+figure or table, then remove the request. Set `status: UNOBTAINABLE` on one no one can get, so it is not
 retried.
 
 ## When no source exists

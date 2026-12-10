@@ -12,14 +12,18 @@ request is stored. Whether full text is available is never written into a record
 out from the reference's entry in references_cache/ (content_type,
 full_text_attempted, full_text_declined, oa_status, license), here and on the
 record pages. A request is resolved, never by an edit, but when its snippet
-validates against cached full text or a signed excerpt; then the request can
-be removed. A request no one can fill is marked `status: UNOBTAINABLE`, so it
-stops being retried.
+matches a signed excerpt or, for VERIFY_SNIPPET_IN_CONTEXT only, validates
+against cached full text; then the request can be removed. FIND_SUPPORT and
+CHECK_FIGURES_TABLES stay open until someone acts on them, for example by
+adding a snippet or signed excerpt that answers them: a cached full text
+does not mean anyone found the support or checked the figures. A request no
+one can fill is marked `status: UNOBTAINABLE`, so it stops being retried.
 
 Each request is listed with its state:
 
-  resolved      the snippet validates against full text or a signed excerpt
-  read          full text is cached, but the snippet is not in it: read it
+  resolved      a signed excerpt holds the snippet; or, for VERIFY_SNIPPET_IN_CONTEXT
+                only, it validates against cached full text
+  read          full text is cached and the request is not resolved: read it and act
   refetch       open access, but no full text cached: the public fetch may have missed it
   needs access  closed or unknown: needs someone with access to the full text
   not cached    the reference is not in references_cache/: `just fetch-reference` it
@@ -132,19 +136,45 @@ def _config(offline: bool):
     return config
 
 
-def state(req: Request, check) -> str:
-    """Where a request stands. `check(snippet, reference)` is the validator's result.
+def state(req: Request, check, signed=lambda snippet, reference: False) -> str:
+    """Where a request stands. The same rule as DisMech's `just full-text-requests`.
 
-    >>> def req(meta):
-    ...     return Request(Path("x"), "evidence[0]", "PMID:1", "a quote", "FIND_SUPPORT", None, "OPEN", meta)
+    `check(snippet, reference)` is the validator's result. `signed(snippet,
+    reference)` says whether the snippet is exactly a signed excerpt; a Mech
+    with a signed-excerpt store passes it, since the validator stops at the
+    first match and a snippet also in the abstract never reaches the store.
+
+    A signed excerpt resolves any request. Public full text in the cache
+    resolves only VERIFY_SNIPPET_IN_CONTEXT, when the snippet validates against
+    it: a cached full text also holds the abstract, so a snippet validating
+    there says nothing about a table or about support the abstract lacked.
+    FIND_SUPPORT and CHECK_FIGURES_TABLES on a cached full text stay `read`
+    until someone reads it and acts on the request.
+
     >>> found = lambda s, r: type("R", (), {"is_valid": True, "match_result": None})()
     >>> missing = lambda s, r: type("R", (), {"is_valid": False, "match_result": None})()
-    >>> state(req({"content_type": "full_text_xml"}), found)
+    >>> full = {"content_type": "full_text_xml"}
+    >>> def req(reason, meta, snippet="a quote", status="OPEN"):
+    ...     return Request(Path("x"), "evidence[0]", "PMID:1", snippet, reason, None, status, meta)
+    >>> state(req("VERIFY_SNIPPET_IN_CONTEXT", full), found)
     'resolved'
-    >>> state(req({"content_type": "full_text_xml"}), missing)
+    >>> state(req("FIND_SUPPORT", full), found), state(req("CHECK_FIGURES_TABLES", full), found)
+    ('read', 'read')
+    >>> state(req("VERIFY_SNIPPET_IN_CONTEXT", full), missing)
     'read'
-    >>> state(req({"content_type": "abstract_only", "oa_status": "green"}), missing)
-    'refetch'
+    >>> state(req("FIND_SUPPORT", full), found, lambda s, r: True)
+    'resolved'
+    >>> via_signed = lambda s, r: type("R", (), {"is_valid": True,
+    ...     "match_result": type("M", (), {"match_location": "signed_excerpts"})()})()
+    >>> state(req("FIND_SUPPORT", {"content_type": "abstract_only"}), via_signed)
+    'resolved'
+    >>> green = {"content_type": "abstract_only", "oa_status": "green"}
+    >>> state(req("VERIFY_SNIPPET_IN_CONTEXT", green), found), state(req("FIND_SUPPORT", green), missing)
+    ('refetch', 'refetch')
+    >>> state(req("FIND_SUPPORT", {"content_type": "abstract_only"}), missing)
+    'needs access'
+    >>> state(req("FIND_SUPPORT", None, None, "UNOBTAINABLE"), missing)
+    'unobtainable'
     """
     if req.status == "UNOBTAINABLE":
         return "unobtainable"
@@ -153,8 +183,10 @@ def state(req: Request, check) -> str:
     full = str(req.meta.get("content_type", "")).startswith("full_text")
     if req.snippet:
         result = check(req.snippet, req.reference)
-        signed = getattr(result.match_result, "match_location", None) == "signed_excerpts"
-        if result.is_valid and (full or signed):
+        via_signed = getattr(result.match_result, "match_location", None) == "signed_excerpts"
+        if via_signed or signed(req.snippet, req.reference):
+            return "resolved"
+        if result.is_valid and full and req.reason == "VERIFY_SNIPPET_IN_CONTEXT":
             return "resolved"
     if full:
         return "read"
@@ -200,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
             for claim in req.claims_to_check:
                 print(f"      check: {claim}")
     if by_state["resolved"]:
-        print("\nResolved requests can be removed: the snippet now checks against the full text.")
+        print("\nResolved requests can be removed: a signed excerpt or the full text confirms the snippet.")
     if by_state["refetch"]:
         if args.refetch:
             print("\nFetching again:")

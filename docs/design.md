@@ -220,8 +220,12 @@ and a snippet copied word for word from it.
   `claims_to_check` against the full text, and `OPEN` or `UNOBTAINABLE`). Whether the full text is available is worked out from the
   reference's cache entry when pages render and when
   `just full-text-requests` runs, never written into a record, where it
-  would go stale. A request is resolved when its snippet validates against
-  cached full text or a signed excerpt; that is worked out too.
+  would go stale. A request is resolved when its snippet matches a signed
+  excerpt or, for `VERIFY_SNIPPET_IN_CONTEXT` only, validates against
+  cached full text; that is worked out too. `FIND_SUPPORT` and
+  `CHECK_FIGURES_TABLES` stay open until someone acts on them, since a
+  cached full text does not mean anyone found the support or checked the
+  figures.
 - **Leads are not sources.** A deep-research report, a news lead, a
   database row or a knowledge graph edge points to sources. None is cited.
   Fetch and quote the primary source it points to.

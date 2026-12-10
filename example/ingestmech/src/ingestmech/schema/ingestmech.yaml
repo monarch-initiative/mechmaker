@@ -178,9 +178,12 @@ classes:
       the request is stored. Whether the full text is available is never
       written here: it is worked out from the reference's entry in
       references_cache/ when pages render and when `just full-text-requests`
-      runs. A request is resolved when its snippet validates against cached
-      full text or a signed excerpt; that is worked out too, never stored, and
-      the request is then removed.
+      runs. A request is resolved when its snippet matches a signed excerpt
+      or, for VERIFY_SNIPPET_IN_CONTEXT only, validates against cached full
+      text; that is worked out too, never stored, and the request is then
+      removed. FIND_SUPPORT and CHECK_FIGURES_TABLES stay open until someone
+      acts on them: a cached full text does not mean anyone found the
+      support or checked the figures.
     attributes:
       reason:
         range: FullTextRequestReason
@@ -465,9 +468,9 @@ enums:
 
   FullTextRequestStatus:
     description: >-
-      Where a full-text request stands. There is no RESOLVED: a request is
-      resolved when its snippet validates against cached full text or a
-      signed excerpt, which is worked out, not stored.
+      Where a full-text request stands. There is no RESOLVED: whether a
+      request is resolved is worked out by `just full-text-requests`, not
+      stored.
     permissible_values:
       OPEN:
         description: Waiting for someone with the full text.
