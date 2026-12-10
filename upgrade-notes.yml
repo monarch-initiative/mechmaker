@@ -246,14 +246,15 @@
     (`extend-schema`): add `full_text_request` to `EvidenceItem` (or the
     Mech's own evidence class) with the template's `FullTextRequest` class,
     `full_text_request` slot and the `FullTextRequestReason` and
-    `FullTextRequestStatus` enums, copied unchanged so every Mech has the
-    same shape. Take fulltext.py, validate.py's `cached_meta`, the render
+    `FullTextRequestStatus` enums, copied unchanged (with the multivalued
+    `claims_to_check`) so every Mech has the same shape. Take fulltext.py, validate.py's `cached_meta`, the render
     changes and the `full-text-requests` recipe from the template.
     Then look for a field of the Mech's own that records availability
     inline, such as `full_text_unavailable: true`. If there is one, ask the
     person, then migrate each item with a script: a flag that says the
     claim needs the paper becomes `full_text_request: {reason:
-    VERIFY_SNIPPET_IN_CONTEXT}` (or the reason the item's notes give), and
+    VERIFY_SNIPPET_IN_CONTEXT}` (or the reason the item's notes give), any
+    specific claim the notes say to check goes in `claims_to_check`, and
     the flag is dropped, since the cache says whether full text is there.
     Remove the field from the schema, add a curation_history event to each
     record changed, and run `just full-text-requests` and `just qc`.

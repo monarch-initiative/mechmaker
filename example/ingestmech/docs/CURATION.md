@@ -53,13 +53,15 @@ evidence:
       reason: VERIFY_SNIPPET_IN_CONTEXT   # or FIND_SUPPORT, CHECK_FIGURES_TABLES
       note: <what to look for>
       requested_by: <login or agent>       # optional
+      claims_to_check:                     # optional: each a target for an excerpt
+        - <a specific claim to check against the full text>
 ```
 
 Only the request is stored. Whether the full text is available is never
 written in a record; it is worked out from `references_cache/` and shown on
 the record page as a badge, such as "abstract only · closed" or "full text ·
 green OA · CC-BY". `just full-text-requests` lists every request with that
-badge and a state: `resolved` (the snippet validates against cached full text
+badge, its `claims_to_check` under it, and a state: `resolved` (the snippet validates against cached full text
 or a signed excerpt: remove the request), `read` (full text is cached: read
 it), `refetch` (open access but not cached: `--refetch` tries again), `needs
 access`, `not cached`, or `unobtainable`. Set `status: UNOBTAINABLE` when no

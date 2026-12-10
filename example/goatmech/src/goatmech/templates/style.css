@@ -55,6 +55,8 @@ header .badge { background: rgba(255, 255, 255, .85); color: #1d1d1f; }
 .badge.source { font-weight: 500; }
 .badge.access { font-weight: 500; color: var(--muted); }
 .ft-request { font-size: .9rem; color: var(--warn); }
+.ft-request p { margin: .2rem 0; }
+.ft-claims { margin: .1rem 0 .2rem 1.2rem; padding: 0; }
 .map { margin: 1rem 0; }
 .map-view { height: 22rem; border: 1px solid var(--line); border-radius: 8px; background: var(--plain-bg); }
 .map-view .leaflet-control-layers { font: inherit; font-size: .85rem; color: #1d1d1f; }

@@ -212,14 +212,16 @@ def evidence_list(items_: list) -> Markup:
 
 
 def full_text_request(req: dict) -> Markup:
-    """A full-text request, as one line under its quote."""
+    """A full-text request under its quote: a line, then any claims to check."""
     what = "Full text unobtainable" if req.get("status") == "UNOBTAINABLE" else "Full text requested"
     parts = [Markup("{}:").format(what), badge(req["reason"])]
     if req.get("note"):
         parts.append(escape(req["note"]))
     if req.get("requested_by"):
         parts.append(Markup("({})").format(req["requested_by"]))
-    return Markup('<p class="ft-request">{}</p>').format(Markup(" ").join(parts))
+    claims = Markup("").join(Markup("<li>{}</li>").format(c) for c in req.get("claims_to_check") or [])
+    listed = Markup('<ul class="ft-claims">{}</ul>').format(claims) if claims else Markup("")
+    return Markup('<div class="ft-request"><p>{}</p>{}</div>').format(Markup(" ").join(parts), listed)
 
 
 def card_title(v: dict) -> tuple[str | None, str | None]:

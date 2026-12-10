@@ -30,7 +30,8 @@ def record(tmp_path, monkeypatch):
     data["evidence"] = [
         {"reference": "PMID:1", "supports": "SUPPORT", "snippet": "In full.", "full_text_request": request()},
         {"reference": "PMID:2", "supports": "SUPPORT", "snippet": "Abstract.",
-         "full_text_request": request("FIND_SUPPORT", requested_by="claude-code")},
+         "full_text_request": request("FIND_SUPPORT", requested_by="claude-code",
+                                      claims_to_check=["Dose is 5 mg/kg.", "Effect lasts a week."])},
         {"reference": "PMID:3", "supports": "SUPPORT", "snippet": "Closed.",
          "full_text_request": request("CHECK_FIGURES_TABLES")},
         {"reference": "PMID:3", "supports": "SUPPORT", "snippet": "Given up.",
@@ -66,6 +67,8 @@ def test_requests_are_collected_with_their_cache_entries(record):
     assert found[0].badge == "full text · green OA · CC-BY"
     assert found[2].badge == "abstract only · closed"
     assert found[4].meta is None and found[3].status == "UNOBTAINABLE"
+    assert found[1].claims_to_check == ["Dose is 5 mg/kg.", "Effect lasts a week."]
+    assert found[0].claims_to_check == []
 
 
 @pytest.mark.parametrize("valid,states", [
@@ -91,4 +94,5 @@ def test_cli_lists_requests_by_state(record, monkeypatch, capsys):
     assert "resolved (1)" in out
     assert "PMID:1  [full text · green OA · CC-BY]  VERIFY_SNIPPET_IN_CONTEXT" in out
     assert "refetch (1)" in out and "Pass --refetch" in out
+    assert "      check: Dose is 5 mg/kg.\n      check: Effect lasts a week." in out
     assert "5 request(s): 1 resolved, 1 refetch, 1 needs access, 1 not cached, 1 unobtainable." in out

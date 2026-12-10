@@ -96,7 +96,13 @@ someone with the full text can check it:
     reason: VERIFY_SNIPPET_IN_CONTEXT
     note: <what to look for>
     requested_by: <your harness name>
+    claims_to_check:
+      - <a specific claim the full text should settle>
 ```
+
+`claims_to_check` is optional: list each specific claim the reader should
+check against the full text, one per entry, written so it can be found or
+refuted. Each becomes a target for an excerpt.
 
 | `reason` | When |
 |---|---|

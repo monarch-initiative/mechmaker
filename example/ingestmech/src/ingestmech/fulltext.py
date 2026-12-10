@@ -5,8 +5,10 @@
 
 An evidence item carries a `full_text_request` when its claim needs someone
 with the full text: to read the snippet in context, to find support the
-abstract lacks, or to check a figure or table. Only the request is stored.
-Whether full text is available is never written into a record; it is worked
+abstract lacks, or to check a figure or table. Its optional
+`claims_to_check` lists the specific claims to check against the full text,
+each a target for an excerpt; they are printed under the request. Only the
+request is stored. Whether full text is available is never written into a record; it is worked
 out from the reference's entry in references_cache/ (content_type,
 full_text_attempted, full_text_declined, oa_status, license), here and on the
 record pages. A request is resolved, never by an edit, but when its snippet
@@ -31,7 +33,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from linkml_reference_validator.cli.shared import load_validation_config
@@ -100,6 +102,7 @@ class Request:
     note: str | None
     status: str
     meta: dict | None
+    claims_to_check: list[str] = field(default_factory=list)
 
     @property
     def badge(self) -> str | None:
@@ -116,7 +119,8 @@ def collect(paths: list[Path]) -> list[Request]:
                 continue
             ref = str(ev["reference"])
             found.append(Request(path, where, ref, ev.get("snippet"), req["reason"], req.get("note"),
-                                 req.get("status", "OPEN"), cached_meta(ref)))
+                                 req.get("status", "OPEN"), cached_meta(ref),
+                                 list(req.get("claims_to_check") or [])))
     return found
 
 
@@ -193,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
             badge = f"  [{req.badge}]" if req.badge else ""
             note = f"  {req.note}" if req.note else ""
             print(f"  {req.reference}{badge}  {req.reason}  {rel}:{req.where}{note}")
+            for claim in req.claims_to_check:
+                print(f"      check: {claim}")
     if by_state["resolved"]:
         print("\nResolved requests can be removed: the snippet now checks against the full text.")
     if by_state["refetch"]:

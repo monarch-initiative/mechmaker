@@ -216,8 +216,8 @@ and a snippet copied word for word from it.
   discussion, not filled from memory.
 - **Request full text; never record its availability.** When only an
   abstract is cached and a claim needs the paper, its evidence item carries
-  a `full_text_request` (a `reason`, a `note`, who asked, and `OPEN` or
-  `UNOBTAINABLE`). Whether the full text is available is worked out from the
+  a `full_text_request` (a `reason`, a `note`, who asked, the
+  `claims_to_check` against the full text, and `OPEN` or `UNOBTAINABLE`). Whether the full text is available is worked out from the
   reference's cache entry when pages render and when
   `just full-text-requests` runs, never written into a record, where it
   would go stale. A request is resolved when its snippet validates against

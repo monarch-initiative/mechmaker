@@ -50,12 +50,13 @@ def test_quotes_show_cached_availability_and_full_text_requests(monkeypatch):
     html = render.evidence_list([
         {"reference": "PMID:1", "supports": "SUPPORT", "snippet": "A quote.",
          "full_text_request": {"reason": "FIND_SUPPORT", "note": "<b>the cohort</b>",
-                               "requested_by": "tester"}},
+                               "requested_by": "tester", "claims_to_check": ["<i>Dose</i> is 5 mg."]}},
         {"reference": "PMID:2", "supports": "SUPPORT", "snippet": "Not cached."},
     ])
     assert html.count('class="badge access"') == 1 and "abstract only · closed" in html
     assert "Full text requested:" in html and ">find support<" in html and "(tester)" in html
     assert "&lt;b&gt;the cohort&lt;/b&gt;" in html
+    assert '<ul class="ft-claims"><li>&lt;i&gt;Dose&lt;/i&gt; is 5 mg.</li></ul>' in html
     unobtainable = render.full_text_request({"reason": "FIND_SUPPORT", "status": "UNOBTAINABLE"})
     assert "Full text unobtainable:" in unobtainable
 
