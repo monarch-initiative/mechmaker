@@ -33,6 +33,14 @@ REPOS = ["ai4curation/ai-gene-review", "monarch-initiative/dismech"]
 # Post-review, and the names older Mechs gave them.
 WORKFLOWS = r"^(claude( code)?( review)?|review|post[- ]review( agent)?)$"
 
+# The matched window for comparing models: from here on gpt-rosalind-5.5 and
+# claude-opus-5.5 both wrote ai-gene-review PRs, under the reviewer's stricter
+# mid-November rules.
+MATCHED_SINCE = "2026-11-20"
+# Model pairs compared cell by cell (same week, same task class): the choice
+# ai-gene-review faces for its Codex sessions, and Codex against Claude.
+PAIRS = ["gpt-6,gpt-rosalind-5.5", "gpt-rosalind-5.5,claude-opus-5.5"]
+
 app = typer.Typer(help=__doc__, no_args_is_help=True, add_completion=False)
 
 Repos = Annotated[list[str] | None, typer.Argument(help="owner/name; default: aigr and dismech")]
@@ -51,14 +59,19 @@ def fetch_cmd(
     cache: Cache = CACHE,
     workflows: Annotated[str, typer.Option(help="Regex for agent workflow names")] = WORKFLOWS,
     runs: Annotated[bool, typer.Option(help="Also fetch the agent workflows' runs")] = True,
+    history: Annotated[
+        bool, typer.Option(help="Also read the model stated in history records of PRs no trailer attributes")
+    ] = True,
 ) -> None:
-    """Fetch pull requests (and agent workflow runs) into the cache."""
+    """Fetch pull requests (and agent workflow runs, and history records' models) into the cache."""
     since = since_days(days)
     for repo in repos or REPOS:
         n = fetch.fetch_prs(repo, cache, since)
         typer.echo(f"{repo}: {n} pull requests fetched")
         if runs:
             typer.echo(f"{repo}: {fetch.fetch_runs(repo, cache, since, workflows)} runs fetched")
+        if history:
+            typer.echo(f"{repo}: {fetch.fetch_history(repo, cache, since)} history records read")
 
 
 @app.command("report")
@@ -68,11 +81,19 @@ def report_cmd(
     cache: Cache = CACHE,
     out: Annotated[Path, typer.Option(help="Folder for the report and its charts")] = OUT,
     top: Annotated[int, typer.Option(help="How many of the costliest PRs to list, per repository")] = 15,
+    matched_since: Annotated[
+        str, typer.Option(help="Compare models again on PRs opened from this date (YYYY-MM-DD); '' for none")
+    ] = MATCHED_SINCE,
+    pair: Annotated[
+        list[str] | None, typer.Option(help="Two models to compare cell by cell, as A,B; repeatable")
+    ] = None,
 ) -> None:
     """Write the report from the cache: one row per pull request, stats and charts."""
     since = since_days(days)
     table = features.table(cache, repos or REPOS, since)
-    path = report.write(table, out, since=since, top=top)
+    matched = dt.datetime.fromisoformat(matched_since).replace(tzinfo=dt.UTC) if matched_since else None
+    pairs = [tuple(p.split(",", 1)) for p in (pair or PAIRS)]
+    path = report.write(table, out, since=since, top=top, matched_since=matched, pairs=pairs)
     typer.echo(f"{len(table)} pull requests; report in {path}")
 
 

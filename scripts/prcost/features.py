@@ -89,6 +89,89 @@ def record_type(path: str) -> str:
     return parts[0] if len(parts) > 1 else "(root)"
 
 
+# A PANTHER family review file: what a family batch must include (ai-gene-review).
+FAMILY_FILE = re.compile(r"^interpro/panther/PTHR\d+/PTHR\d+[^/]*review\.yaml$")
+TASK_CLASSES = [
+    "family batch", "module", "GO-CAM", "project/analysis", "single gene", "multi-gene",
+    "single record", "multi record", "infra", "unclassified",
+]  # fmt: skip
+
+
+def record_unit(path: str) -> str | None:
+    """The record a file belongs to, for counting how many records a pull request edits.
+
+    A gene is its folder (genes/<organism>/<gene>/); a record under kb/ (or
+    data/, records/) is its file.
+
+    >>> record_unit("genes/human/TAB2/TAB2-ai-review.yaml"), record_unit("kb/disorders/X.yaml")
+    ('genes/human/TAB2', 'kb/disorders/X')
+    >>> record_unit("src/x.py") is None
+    True
+    """
+    parts = path.split("/")
+    if parts[0] == "genes" and len(parts) > 3:
+        return "/".join(parts[:3])
+    if parts[0] in RECORD_ROOTS and len(parts) > 2 and path_kind(path) == "record":
+        return path.rsplit(".", 1)[0]
+    return None
+
+
+def task_class(paths: list[str], title: str) -> str:
+    """What kind of task a pull request is, from the files it changes and, failing those, its title.
+
+    The first rule that matches wins:
+
+    1. family batch: a PANTHER family review file (interpro/panther/PTHRn/PTHRn-review.yaml)
+    2. module: a file under modules/, kb/modules/ or analysis/module_audits/
+    3. GO-CAM: a file under gocams/
+    4. project/analysis: a file under projects/ or analysis/
+    5. single gene / multi-gene: files in one gene folder (genes/<org>/<gene>/), or several
+    6. single record / multi record: one record file under kb/ (data/, records/), or several
+    7. infra: no record files at all (code, tests, workflows, docs, schema, history only)
+    8. the title: "PTHR<n>" or "family" is a family batch, "module" a module, "GO-CAM" a GO-CAM
+    9. otherwise unclassified (records of other kinds: publications, pages, issues, rules, ...)
+
+    >>> task_class(["interpro/panther/PTHR1/PTHR1-review.yaml", "genes/human/A/A-ai-review.yaml"], "")
+    'family batch'
+    >>> task_class(["genes/human/A/A-ai-review.yaml", "genes/human/A/A-goa.tsv"], "Review A")
+    'single gene'
+    >>> task_class(["genes/human/A/x.yaml", "genes/mouse/B/x.yaml"], "Review A and B")
+    'multi-gene'
+    >>> task_class(["kb/disorders/X.yaml", "history/disorders/X/h.yaml"], "Add X")
+    'single record'
+    >>> task_class(["src/pkg/cli.py", "tests/test_cli.py"], "Fix the CLI")
+    'infra'
+    >>> task_class(["publications/PMID_1.md"], "Review the TRIM family")
+    'family batch'
+    >>> task_class(["publications/PMID_1.md"], "Cache a paper")
+    'unclassified'
+    """
+    edits = [p for p in paths if path_kind(p) != "support"]
+    if any(FAMILY_FILE.match(p) for p in edits):
+        return "family batch"
+    if any(p.startswith(("modules/", "kb/modules/", "analysis/module_audits/")) for p in edits):
+        return "module"
+    if any(p.startswith("gocams/") for p in edits):
+        return "GO-CAM"
+    if any(p.startswith(("projects/", "analysis/")) for p in edits):
+        return "project/analysis"
+    genes = {u for p in edits if (u := record_unit(p)) and u.startswith("genes/")}
+    if genes:
+        return "single gene" if len(genes) == 1 else "multi-gene"
+    records = {u for p in edits if (u := record_unit(p))}
+    if records:
+        return "single record" if len(records) == 1 else "multi record"
+    if not any(path_kind(p) == "record" for p in edits):
+        return "infra"
+    if re.search(r"\bPTHR\d+|\bfamil(y|ies)\b", title, re.I):
+        return "family batch"
+    if re.search(r"\bmodules?\b", title, re.I):
+        return "module"
+    if re.search(r"\bGO-?CAMs?\b", title, re.I):
+        return "GO-CAM"
+    return "unclassified"
+
+
 def duration_minutes(s: str | None) -> float:
     """Minutes in a claude-code-action duration.
 
@@ -101,14 +184,18 @@ def duration_minutes(s: str | None) -> float:
     return int(m.group(1) or 0) + int(m.group(2)) / 60
 
 
-def find_model(texts: list[str], history_agents: list[str]) -> tuple[str, str]:
+def find_model(texts: list[str], history_agents: list[str], recorded: list[str] = ()) -> tuple[str, str]:
     """The model that wrote the pull request, and where it was found.
 
-    Commit trailers (Co-Authored-By: Claude Opus 5.5) come first, then model
-    names in the body, commit messages and history record names.
+    Commit trailers (Co-Authored-By: Claude Opus 5.5) come first, then the
+    `model:` a history record of the pull request states (`recorded`, read by
+    `fetch history`), then model names in the body and commit messages, then
+    history record file names.
 
     >>> find_model(["Fix\\n\\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"], [])
     ('claude-opus-5.5', 'trailer')
+    >>> find_model(["no model here"], ["codex"], recorded=["gpt-rosalind-5.5"])
+    ('gpt-rosalind-5.5', 'history record')
     >>> find_model(["Added a codex / gpt-rosalind-5.5 history record."], [])
     ('gpt-rosalind-5.5', 'text')
     >>> find_model([], ["gpt-rosalind-5-5"])
@@ -119,6 +206,8 @@ def find_model(texts: list[str], history_agents: list[str]) -> tuple[str, str]:
     trailers = Counter(f"claude-{a.lower()}-{v}" for t in texts for a, v in CLAUDE_TRAILER.findall(t))
     if trailers:
         return trailers.most_common(1)[0][0], "trailer"
+    if recorded:
+        return Counter(m.lower() for m in recorded).most_common(1)[0][0], "history record"
     named = Counter(m.lower() for t in texts for m in MODEL_ID.findall(t))
     if named:
         return named.most_common(1)[0][0], "text"
@@ -177,8 +266,26 @@ def login(node: dict | None) -> str:
     return (node or {}).get("login") or "ghost"
 
 
-def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
-    """The measures and features of one pull request, from its GraphQL node and its runs."""
+REVIEW_WORKFLOW = re.compile(r"review", re.I)
+FOLLOW_UP_WORKFLOW = re.compile(r"post[- ]review", re.I)
+
+
+def is_review_run(run: dict) -> bool:
+    """A run of the reviewer itself, as against a follow-up (an `@claude` fix, a post-review agent).
+
+    >>> [is_review_run({"name": n}) for n in ["Claude Code Review", "Review", "Claude", "Post Review Agent"]]
+    [True, True, False, False]
+    """
+    return bool(REVIEW_WORKFLOW.search(run["name"])) and not FOLLOW_UP_WORKFLOW.search(run["name"])
+
+
+def pr_row(
+    repo: str, pr: dict, runs: list[dict], now: dt.datetime, recorded_models: dict[str, str] | None = None
+) -> dict:
+    """The measures and features of one pull request, from its GraphQL node and its runs.
+
+    `recorded_models` maps a history record's path to the `model:` it states.
+    """
     created = parse_time(pr["createdAt"])
     ended = parse_time(pr["closedAt"]) if pr["closedAt"] else now
     files = (pr["files"] or {"nodes": []})["nodes"]  # null for a pull request with an empty diff
@@ -187,7 +294,10 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
     reviews = pr["reviews"]["nodes"]
     messages = [c["message"] for c in commits]
     history_agents = [m.group(1) for f in files if (m := HISTORY_AGENT.search(f["path"]))]
-    model, model_source = find_model([pr["body"] or "", *messages], history_agents)
+    texts = [pr["body"] or "", *messages]
+    recorded = [m for f in files if (m := (recorded_models or {}).get(f["path"]))]
+    model, model_source = find_model(texts, history_agents, recorded)
+    model_before = find_model(texts, history_agents)[0]
     kinds = Counter()
     types = Counter()
     for f in files:
@@ -213,6 +323,8 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
         "agent": find_agent(pr, history_agents, bool(CLAUDE_TRAILER.search("\n".join(messages)))),
         "model": model,
         "model_source": model_source,
+        "model_without_records": model_before,
+        "task_class": task_class([f["path"] for f in files], pr["title"]),
         "files": pr["changedFiles"],
         "additions": pr["additions"],
         "deletions": pr["deletions"],
@@ -223,6 +335,8 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
         **{f"touches_{k}": kinds[k] > 0 for k in ("record", "schema", "workflow", "code", "docs", "tests")},
         # cost
         "agent_runs": len(did_work),
+        "review_runs": sum(is_review_run(r) for r in did_work),
+        "follow_up_runs": sum(not is_review_run(r) for r in did_work),
         "agent_run_minutes": round(run_minutes, 1),
         "claude_jobs": len(jobs),
         "claude_job_minutes": round(sum(duration_minutes(d) for d in jobs), 1),
@@ -279,7 +393,8 @@ def table(cache: Path, repos: list[str], since: dt.datetime, now: dt.datetime | 
         d = repo_dir(cache, repo)
         prs = read_jsonl(d / "prs.jsonl", "number")
         runs = runs_by_pr(read_jsonl(d / "runs.jsonl", "id"), prs)
+        recorded = {p: h["model"] for p, h in read_jsonl(d / "history.jsonl", "path").items() if h["model"]}
         for number, pr in prs.items():
             if parse_time(pr["createdAt"]) >= since:
-                rows.append(pr_row(repo, pr, runs.get(number, []), now))
+                rows.append(pr_row(repo, pr, runs.get(number, []), now, recorded))
     return pd.DataFrame(rows)

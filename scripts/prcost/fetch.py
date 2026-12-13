@@ -319,3 +319,75 @@ def fetch_runs(repo: str, cache: Path, since: dt.datetime, pattern: str, run: Ru
     through = f"{today}T00:00:00Z"
     write_state(d, read_state(d) | {"runs_covered_since": covered, "runs_fetched_through": through})
     return written
+
+
+HISTORY_PATH = re.compile(r"^history/.*\d{6}Z-.+-[0-9a-f]{6}\.yaml$")
+CLAUDE_TRAILER = re.compile(r"Co-Authored-By:\s*Claude\b", re.I)
+
+
+def recorded_model(text: str) -> tuple[str | None, str | None]:
+    """The `model:` and `agent_tool:` a history record's actor states.
+
+    `just new-history --agent-tool codex --model gpt-rosalind-5.5` writes them.
+
+    >>> recorded_model("session:\\n  actors:\\n  - type: ai_agent\\n    name: codex\\n"
+    ...                "    model: gpt-rosalind-5.5\\n    agent_tool: codex\\n")
+    ('gpt-rosalind-5.5', 'codex')
+    >>> recorded_model("session:\\n  actors:\\n  - name: claude-code\\n")
+    (None, None)
+    """
+    model = re.search(r"^\s*model:\s*['\"]?([\w.\-]+)", text, re.M)
+    tool = re.search(r"^\s*agent_tool:\s*['\"]?([\w.\-]+)", text, re.M)
+    return (model.group(1) if model else None), (tool.group(1) if tool else None)
+
+
+def history_to_read(prs: dict, since: dt.datetime, done: set[str]) -> list[tuple[str, str]]:
+    """(ref, path) for one history record of each pull request a commit trailer does not attribute.
+
+    The record is read from the default branch (HEAD), where merged records
+    live; an open pull request's from its own branch.
+    """
+    out = []
+    for pr in prs.values():
+        if parse_time(pr["createdAt"]) < since:
+            continue
+        messages = "\n".join(c["commit"]["message"] for c in pr["commits"]["nodes"])
+        if CLAUDE_TRAILER.search(messages):
+            continue
+        files = (pr["files"] or {"nodes": []})["nodes"]
+        added = [f["path"] for f in files if f["changeType"] == "ADDED"]
+        paths = sorted(p for p in added if HISTORY_PATH.match(p))
+        if paths and paths[0] not in done:
+            out.append(("HEAD" if pr["mergedAt"] else pr["headRefName"], paths[0]))
+    return out
+
+
+def fetch_history(repo: str, cache: Path, since: dt.datetime, batch: int = 40, run: Runner = gh) -> int:
+    """Read the model each unattributed pull request's history record states, into history.jsonl.
+
+    One record per pull request, each read once. A record that cannot be
+    read (its branch deleted unmerged) is cached as not found.
+    """
+    d = repo_dir(cache, repo)
+    prs = read_jsonl(d / "prs.jsonl", "number")
+    done = set(read_jsonl(d / "history.jsonl", "path"))
+    todo = history_to_read(prs, since, done)
+    owner, name = repo.split("/")
+    print(f"{repo}: {len(todo)} history records to read", file=sys.stderr)
+    for i in range(0, len(todo), batch):
+        chunk = todo[i : i + batch]
+        fields = " ".join(
+            f"h{j}: object(expression: {json.dumps(f'{ref}:{path}')}) {{ ... on Blob {{ text }} }}"
+            for j, (ref, path) in enumerate(chunk)
+        )
+        query = f"query {{ rateLimit {{ cost remaining resetAt }} repository(owner: {json.dumps(owner)}, " \
+                f"name: {json.dumps(name)}) {{ {fields} }} }}"  # fmt: skip
+        data = json.loads(run(["api", "graphql", "-f", f"query={query}"]))["data"]
+        records = []
+        for j, (_, path) in enumerate(chunk):
+            blob = data["repository"][f"h{j}"]
+            model, tool = recorded_model(blob["text"]) if blob else (None, None)
+            records.append({"path": path, "found": blob is not None, "model": model, "agent_tool": tool})
+        append_jsonl(d / "history.jsonl", records)
+        wait_for_rate_limit(data["rateLimit"])
+    return len(todo)

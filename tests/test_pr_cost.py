@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
@@ -238,3 +239,58 @@ def test_cli_help_lists_the_commands():
     result = CliRunner().invoke(pr_cost.app, ["--help"])
     assert result.exit_code == 0
     assert all(c in result.output for c in ("fetch", "report", "table"))
+
+
+def test_history_records_attribute_a_codex_pull_request(tmp_path):
+    codex = pr_node(
+        7,
+        headRefName="codex/fam",
+        body="Reviewed the family.",
+        commits={"totalCount": 1, "nodes": [{"commit": {"committedDate": "2026-12-01T01:00:00Z",
+                 "message": "Review family", "author": {"name": "c", "email": "c", "user": None}}}]},
+        files={"totalCount": 2, "nodes": [
+            {"path": "interpro/panther/PTHR1/PTHR1-review.yaml", "additions": 9, "deletions": 0,
+             "changeType": "ADDED"},
+            {"path": "history/other/PTHR1/2026-12-01T000000Z-codex-abc123.yaml", "additions": 9,
+             "deletions": 0, "changeType": "ADDED"}]},
+    )  # fmt: skip
+    d = fetch.repo_dir(tmp_path, REPO)
+    d.mkdir(parents=True)
+    fetch.append_jsonl(d / "prs.jsonl", [codex, pr_node(2)])
+    record = "session:\n  actors:\n  - name: codex\n    model: gpt-rosalind-5.5\n    agent_tool: codex\n"
+    calls = []
+
+    def gh(args):
+        calls.append(args)
+        rate = {"cost": 1, "remaining": 4000, "resetAt": "2026-12-13T00:00:00Z"}
+        return json.dumps({"data": {"rateLimit": rate, "repository": {"h0": {"text": record}}}})
+
+    since = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
+    # Only the pull request no Claude trailer attributes is read, and only once.
+    assert fetch.fetch_history(REPO, tmp_path, since, run=gh) == 1
+    assert "HEAD:history/other/PTHR1/2026-12-01T000000Z-codex-abc123.yaml" in calls[0][-1]
+    assert fetch.fetch_history(REPO, tmp_path, since, run=gh) == 0
+    t = features.table(tmp_path, [REPO], since, now=NOW).set_index("number")
+    assert t.loc[7, "model_without_records"] == "unknown"
+    assert (t.loc[7, "model"], t.loc[7, "model_source"]) == ("gpt-rosalind-5.5", "history record")
+    assert t.loc[7, "task_class"] == "family batch" and t.loc[2, "task_class"] == "single record"
+
+
+def test_runs_split_into_review_and_follow_up():
+    runs = [run_rec(1, 5, "t"), {**run_rec(2, 5, "t"), "name": "Claude"}]
+    row = features.pr_row(REPO, pr_node(5), runs, NOW)
+    assert (row["agent_runs"], row["review_runs"], row["follow_up_runs"]) == (2, 1, 1)
+
+
+def test_report_compares_models_within_task_class_and_window(tmp_path):
+    rows = [features.pr_row(REPO, pr_node(n), [run_rec(n, n, "t")], NOW) for n in range(1, 25)]
+    t = pd.DataFrame(rows)
+    t.loc[t["number"] > 12, "model"] = "gpt-rosalind-5.5"
+    since = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
+    matched = dt.datetime(2026, 11, 20, tzinfo=dt.UTC)
+    text = report.write(t, tmp_path, since=since, matched_since=matched).read_text()
+    assert "## Task class" in text and "Authoring cost is not measured" in text
+    assert "### Matched window: pull requests opened from 2026-11-20" in text
+    assert "| examplemech | single record | gpt-rosalind-5.5 | 12 |" in text
+    (tmp_path / "pipeline.md").write_text("Codex pre-review gate.")
+    assert "## Pipeline\n\nCodex pre-review gate." in report.write(t, tmp_path, since=since).read_text()
