@@ -1,0 +1,271 @@
+"""One row per pull request: what its review cost, and what it was.
+
+Cost measures (what we want to explain):
+
+- `agent_runs`, `agent_run_minutes`: runs of the agent workflows (review,
+  `@claude` fixes) that did work on the pull request, and their wall time.
+  The most direct proxy for model spend.
+- `claude_jobs`, `claude_job_minutes`: claude-code-action's "Claude finished
+  ... in 1m 4s" comments, one per job that reported back on the thread.
+- `reviews`, `changes_requested`: formal reviews, and those asking for changes
+  (each is a round the author must answer).
+- `comments`, `inline_comments`, `thread_chars`: conversation comments, inline
+  review comments, and the length of comment and review text.
+- `commits_after_open`, `hours_open`.
+
+Features (what might explain it): repository, author and author type,
+labels, branch prefix, agent and model, size (files, lines, new files), and
+what the edit touches (records by type, schema, workflows, code, docs, tests).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from collections import Counter
+from pathlib import Path
+
+import pandas as pd
+
+from prcost.fetch import parse_time, read_jsonl, repo_dir
+
+# Folders an edit writes as a side effect of curating a record, not the record itself.
+SUPPORT_DIRS = {"history", "cache", "references_cache", ".cache"}
+# Folders whose second path component is the record type (kb/disorders/X.yaml).
+RECORD_ROOTS = {"kb", "data", "records"}
+
+CLAUDE_TRAILER = re.compile(r"Co-Authored-By:\s*Claude\s+(Opus|Sonnet|Haiku|Fable)\s+([\d.]+)", re.I)
+MODEL_ID = re.compile(
+    r"\b(claude-(?:opus|sonnet|haiku|fable)-[\d][\w.-]*"
+    r"|gpt-\d[\w.]*(?:-[a-z]+)?|gpt-[a-z]+-\d[\d.]*"
+    r"|gemini-\d[\w.]*(?:-(?:pro|flash))?|grok-\d[\w.]*)\b",
+    re.I,
+)
+CLAUDE_JOB = re.compile(r"\*\*Claude (?:finished|encountered an error)[^*]*?(?: in ((?:\d+m )?\d+s))?\*\*")
+HISTORY_AGENT = re.compile(r"\d{6}Z-(.+)-[0-9a-f]{6}\.yaml$")
+BODY_AGENT = [
+    (re.compile(r"Generated (?:with|by) \[Claude Code\]"), "claude-code"),
+    (re.compile(r"CURSOR_AGENT_PR_BODY|cursor\.com/agents"), "cursor"),
+    (re.compile(r"chatgpt\.com/codex"), "codex"),
+]
+
+
+def path_kind(path: str) -> str:
+    """What one changed file is.
+
+    >>> [path_kind(p) for p in ["kb/disorders/X.yaml", "history/disorders/X/a.yaml",
+    ...     "src/dismech/schema/dismech.yaml", ".github/workflows/qc.yaml", "docs/index.md",
+    ...     "tests/test_x.py", "src/dismech/cli.py", "README.md", "justfile"]]
+    ['record', 'support', 'schema', 'workflow', 'docs', 'tests', 'code', 'docs', 'code']
+    """
+    parts = path.split("/")
+    name = parts[-1]
+    if parts[0] in SUPPORT_DIRS:
+        return "support"
+    if parts[0] == ".github":
+        return "workflow"
+    if "schema" in parts[:-1] or name.endswith(".linkml.yaml"):
+        return "schema"
+    if parts[0] in {"tests", "test"} or name.startswith("test_"):
+        return "tests"
+    if parts[0] == "docs" or (len(parts) == 1 and name.endswith(".md")):
+        return "docs"
+    if parts[0] in {"src", "scripts", "skills", ".claude"} or name in {"justfile", "Makefile"} or (
+        name.endswith((".py", ".js", ".ts", ".sh", ".jinja", ".toml", ".lock"))
+    ):
+        return "code"
+    return "record"
+
+
+def record_type(path: str) -> str:
+    """The record type a record file belongs to: its folder under kb/ (or data/), else its top folder.
+
+    >>> record_type("kb/disorders/X.yaml"), record_type("genes/human/TAB2/TAB2-ai-review.yaml")
+    ('disorders', 'genes')
+    """
+    parts = path.split("/")
+    if parts[0] in RECORD_ROOTS and len(parts) > 2:
+        return parts[1]
+    return parts[0] if len(parts) > 1 else "(root)"
+
+
+def duration_minutes(s: str | None) -> float:
+    """Minutes in a claude-code-action duration.
+
+    >>> duration_minutes("1m 4s"), duration_minutes("56s"), duration_minutes(None)
+    (1.0666666666666667, 0.9333333333333333, 0.0)
+    """
+    if not s:
+        return 0.0
+    m = re.fullmatch(r"(?:(\d+)m )?(\d+)s", s)
+    return int(m.group(1) or 0) + int(m.group(2)) / 60
+
+
+def find_model(texts: list[str], history_agents: list[str]) -> tuple[str, str]:
+    """The model that wrote the pull request, and where it was found.
+
+    Commit trailers (Co-Authored-By: Claude Opus 5.5) come first, then model
+    names in the body, commit messages and history record names.
+
+    >>> find_model(["Fix\\n\\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"], [])
+    ('claude-opus-5.5', 'trailer')
+    >>> find_model(["Added a codex / gpt-rosalind-5.5 history record."], [])
+    ('gpt-rosalind-5.5', 'text')
+    >>> find_model([], ["gpt-rosalind-5-5"])
+    ('gpt-rosalind-5.5', 'history')
+    >>> find_model(["no model here"], ["codex"])
+    ('unknown', '')
+    """
+    trailers = Counter(f"claude-{a.lower()}-{v}" for t in texts for a, v in CLAUDE_TRAILER.findall(t))
+    if trailers:
+        return trailers.most_common(1)[0][0], "trailer"
+    named = Counter(m.lower() for t in texts for m in MODEL_ID.findall(t))
+    if named:
+        return named.most_common(1)[0][0], "text"
+    for a in history_agents:
+        if MODEL_ID.fullmatch(a.replace("-5-", "-5.").replace("-4-", "-4.")):
+            return re.sub(r"-(\d)-(\d)$", r"-\1.\2", a), "history"
+    return "unknown", ""
+
+
+def normalize_agent(name: str) -> str:
+    """Fold the names agents give themselves in history records into one per tool.
+
+    >>> [normalize_agent(n) for n in ["claude-code", "claude", "Codex", "grok-4-7", "gpt-rosalind-5-5"]]
+    ['claude-code', 'claude-code', 'codex', 'grok', 'codex']
+    """
+    n = name.lower()
+    tools = [("claude", "claude-code"), ("gpt-", "codex"), ("grok", "grok"), ("gemini", "gemini")]
+    for prefix, tool in tools:
+        if n.startswith(prefix):
+            return tool
+    return n
+
+
+def find_agent(pr: dict, history_agents: list[str], has_trailer: bool) -> str:
+    """The agent (tool) that wrote the pull request.
+
+    History record names come first, then the branch prefix (codex/, claude/),
+    then markers in the body, then a Claude commit trailer.
+    """
+    if history_agents:
+        return Counter(normalize_agent(a) for a in history_agents).most_common(1)[0][0]
+    prefix = pr["headRefName"].split("/")[0].lower()
+    if prefix in {"codex", "claude", "cursor", "copilot", "devin", "jules"}:
+        return normalize_agent(prefix)
+    for pattern, agent in BODY_AGENT:
+        if pattern.search(pr["body"] or ""):
+            return agent
+    return "claude-code" if has_trailer else "unknown"
+
+
+def login(node: dict | None) -> str:
+    return (node or {}).get("login") or "ghost"
+
+
+def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
+    """The measures and features of one pull request, from its GraphQL node and its runs."""
+    created = parse_time(pr["createdAt"])
+    ended = parse_time(pr["closedAt"]) if pr["closedAt"] else now
+    files = pr["files"]["nodes"]
+    commits = [c["commit"] for c in pr["commits"]["nodes"]]
+    comments = pr["comments"]["nodes"]
+    reviews = pr["reviews"]["nodes"]
+    messages = [c["message"] for c in commits]
+    history_agents = [m.group(1) for f in files if (m := HISTORY_AGENT.search(f["path"]))]
+    model, model_source = find_model([pr["body"] or "", *messages], history_agents)
+    kinds = Counter()
+    types = Counter()
+    for f in files:
+        kind = path_kind(f["path"])
+        kinds[kind] += f["additions"] + f["deletions"] + 1
+        if kind == "record":
+            types[record_type(f["path"])] += f["additions"] + f["deletions"] + 1
+    jobs = [m for c in comments for m in CLAUDE_JOB.findall(c["body"])]
+    did_work = [r for r in runs if r["conclusion"] in ("success", "failure", "cancelled")]
+    run_minutes = sum(
+        (parse_time(r["updated_at"]) - parse_time(r["run_started_at"])).total_seconds() / 60 for r in did_work
+    )
+    labels = sorted(n["name"] for n in pr["labels"]["nodes"])
+    return {
+        "repo": repo.split("/")[1],
+        "number": pr["number"],
+        "url": pr["url"],
+        "title": pr["title"],
+        "created": created,
+        "state": "merged" if pr["mergedAt"] else pr["state"].lower(),
+        "author": login(pr["author"]),
+        "author_type": (pr["author"] or {}).get("__typename", "User"),
+        "labels": ",".join(labels),
+        "branch_prefix": pr["headRefName"].split("/")[0] if "/" in pr["headRefName"] else "(none)",
+        "agent": find_agent(pr, history_agents, bool(CLAUDE_TRAILER.search("\n".join(messages)))),
+        "model": model,
+        "model_source": model_source,
+        "files": pr["changedFiles"],
+        "additions": pr["additions"],
+        "deletions": pr["deletions"],
+        "new_files": sum(f["changeType"] == "ADDED" for f in files),
+        "record_files": sum(path_kind(f["path"]) == "record" for f in files),
+        "record_type": types.most_common(1)[0][0] if types else "(none)",
+        "main_kind": max((k for k in kinds if k != "support"), key=kinds.get, default="support"),
+        **{f"touches_{k}": kinds[k] > 0 for k in ("record", "schema", "workflow", "code", "docs", "tests")},
+        # cost
+        "agent_runs": len(did_work),
+        "agent_run_minutes": round(run_minutes, 1),
+        "claude_jobs": len(jobs),
+        "claude_job_minutes": round(sum(duration_minutes(d) for d in jobs), 1),
+        "reviews": pr["reviews"]["totalCount"],
+        "changes_requested": sum(r["state"] == "CHANGES_REQUESTED" for r in reviews),
+        "comments": pr["comments"]["totalCount"],
+        "inline_comments": sum(r["comments"]["totalCount"] for r in reviews),
+        "thread_chars": sum(len(c["body"]) for c in comments) + sum(len(r["body"]) for r in reviews),
+        "commits": pr["commits"]["totalCount"],
+        "commits_after_open": sum(parse_time(c["committedDate"]) > created for c in commits),
+        "hours_open": round((ended - created).total_seconds() / 3600, 1),
+    }
+
+
+def runs_by_pr(runs: dict, prs: dict) -> dict[int, list[dict]]:
+    """Assign each run to a pull request.
+
+    A pull_request run names its pull request; Mech review runs are titled
+    "Review PR #N"; an issue_comment run (an `@claude` request) carries the
+    pull request's title, used when that title is unique.
+
+    >>> prs = {1: {"title": "Add X", "headRefName": "a"}, 2: {"title": "Add Y", "headRefName": "b"}}
+    >>> runs = {10: {"pr_numbers": [1], "display_title": "Add X"},
+    ...         11: {"pr_numbers": [], "display_title": "Review PR #2"},
+    ...         12: {"pr_numbers": [], "display_title": "Add Y"},
+    ...         13: {"pr_numbers": [], "display_title": "An issue"}}
+    >>> {k: len(v) for k, v in runs_by_pr(runs, prs).items()}
+    {1: 1, 2: 2}
+    """
+    titles = Counter(p["title"] for p in prs.values())
+    by_title = {p["title"]: n for n, p in prs.items() if titles[p["title"]] == 1}
+    out: dict[int, list[dict]] = {}
+    for r in runs.values():
+        m = re.search(r"\bPR #(\d+)", r["display_title"] or "")
+        number = (
+            r["pr_numbers"][0]
+            if r["pr_numbers"]
+            else int(m.group(1))
+            if m
+            else by_title.get(r["display_title"])
+        )
+        if number is not None:
+            out.setdefault(number, []).append(r)
+    return out
+
+
+def table(cache: Path, repos: list[str], since: dt.datetime, now: dt.datetime | None = None) -> pd.DataFrame:
+    """The table of pull requests opened since `since` in these repositories."""
+    now = now or dt.datetime.now(dt.UTC)
+    rows = []
+    for repo in repos:
+        d = repo_dir(cache, repo)
+        prs = read_jsonl(d / "prs.jsonl", "number")
+        runs = runs_by_pr(read_jsonl(d / "runs.jsonl", "id"), prs)
+        for number, pr in prs.items():
+            if parse_time(pr["createdAt"]) >= since:
+                rows.append(pr_row(repo, pr, runs.get(number, []), now))
+    return pd.DataFrame(rows)
