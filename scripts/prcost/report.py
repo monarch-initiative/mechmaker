@@ -92,32 +92,36 @@ def overview(t: pd.DataFrame) -> pd.DataFrame:
 
 
 def grouped(t: pd.DataFrame, by: str, min_n: int = 20) -> pd.DataFrame:
-    """Cost by one feature: count, median and mean of the primary measure, its share of the total.
+    """Cost by one feature within each repository: count, median and mean of the primary measure,
+    and the group's share of its repository's total.
 
-    Groups with fewer than `min_n` pull requests fold into "(other)".
+    Repositories differ in cost and in who works on them, so groups are never
+    pooled across repositories. Groups with fewer than `min_n` pull requests in
+    a repository fold into "(other)".
 
-    >>> t = pd.DataFrame({"g": ["a"] * 3 + ["b"], **{m: [1, 2, 3, 10] for m in MEASURES}})
-    >>> grouped(t, "g", min_n=2)[["g", "n", "agent_runs median"]].values.tolist()
-    [['(other)', 1, 10.0], ['a', 3, 2.0]]
+    >>> t = pd.DataFrame({"repo": "r", "g": ["a"] * 3 + ["b"], **{m: [1, 2, 3, 10] for m in MEASURES}})
+    >>> grouped(t, "g", min_n=2)[["repo", "g", "n", "agent_runs median"]].values.tolist()
+    [['r', '(other)', 1, 10.0], ['r', 'a', 3, 2.0]]
     """
-    counts = t[by].value_counts()
-    key = t[by].where(t[by].map(counts) >= min_n, "(other)")
-    g = t.groupby(key)
+    counts = t.groupby(["repo", by])[by].transform("size")
+    key = t[by].where(counts >= min_n, "(other)").rename(by)
+    g = t.groupby([t["repo"], key])
+    repo_total = t.groupby("repo")[PRIMARY].sum().clip(lower=1)
+    sums = g[PRIMARY].sum()
     out = pd.DataFrame(
         {
             "n": g.size(),
             f"{PRIMARY} median": g[PRIMARY].median(),
             f"{PRIMARY} mean": g[PRIMARY].mean(),
             f"{PRIMARY} p90": g[PRIMARY].quantile(0.9),
-            "share of total": g[PRIMARY].sum() / max(t[PRIMARY].sum(), 1),
+            "share of repo total": sums / repo_total.reindex(sums.index.get_level_values(0)).to_numpy(),
             "changes_requested mean": g["changes_requested"].mean(),
             "comments median": g["comments"].median(),
             "commits_after_open median": g["commits_after_open"].median(),
             "hours_open median": g["hours_open"].median(),
         }
     )
-    out = out.sort_values(f"{PRIMARY} mean", ascending=False).reset_index()
-    return out.rename(columns={out.columns[0]: by})
+    return out.reset_index().sort_values(["repo", f"{PRIMARY} mean"], ascending=[True, False])
 
 
 def explode_labels(t: pd.DataFrame) -> pd.DataFrame:
@@ -127,11 +131,14 @@ def explode_labels(t: pd.DataFrame) -> pd.DataFrame:
 
 
 def correlations(t: pd.DataFrame) -> pd.DataFrame:
-    """Spearman rank correlation of each size and content feature with each cost measure."""
+    """Spearman rank correlation of each size and content feature with each cost measure, per repository."""
     cols = SIZE + ["churn"] + TOUCHES
-    x = t.assign(churn=t["additions"] + t["deletions"])[cols + MEASURES].astype(float)
-    c = x.corr(method="spearman").loc[cols, MEASURES]
-    return c.round(2).reset_index(names="feature")
+    parts = []
+    for repo, g in t.groupby("repo"):
+        x = g.assign(churn=g["additions"] + g["deletions"])[cols + MEASURES].astype(float)
+        c = x.corr(method="spearman").loc[cols, MEASURES].round(2).reset_index(names="feature")
+        parts.append(c.assign(repo=repo)[["repo", "feature", *MEASURES]])
+    return pd.concat(parts, ignore_index=True)
 
 
 def design(t: pd.DataFrame, min_n: int = 30) -> tuple[np.ndarray, list[str]]:
@@ -148,9 +155,10 @@ def design(t: pd.DataFrame, min_n: int = 30) -> tuple[np.ndarray, list[str]]:
     }
     for cat in ("repo", "agent", "model", "author_type"):
         counts = t[cat].value_counts()
-        levels = [v for v in counts.index[1:] if counts[v] >= min_n]  # the commonest is the reference
-        for v in levels:
-            cols[f"{cat}={v} (vs {counts.index[0]})"] = (t[cat] == v).astype(float)
+        # The reference level is the commonest named one, so "unknown" gets its own term.
+        ref = next(v for v in counts.index if v != "unknown")
+        for v in [v for v in counts.index if v != ref and counts[v] >= min_n]:
+            cols[f"{cat}={v} (vs {ref})"] = (t[cat] == v).astype(float)
     return np.column_stack(list(cols.values())), list(cols)
 
 
@@ -231,15 +239,25 @@ def chart_concentration(t: pd.DataFrame, out: Path) -> str:
 
 def chart_by(t: pd.DataFrame, by: str, out: Path, min_n: int = 20) -> str:
     """Mean agent runs per pull request for each level of one feature, with its count."""
-    g = grouped(t, by, min_n).sort_values(f"{PRIMARY} mean")
-    fig, ax = plt.subplots(figsize=(6.4, 0.42 * len(g) + 1.2))
-    style(ax)
-    ax.barh(g[by].astype(str), g[f"{PRIMARY} mean"], color=SERIES[0], height=0.6)
-    for y, (v, n) in enumerate(zip(g[f"{PRIMARY} mean"], g["n"], strict=True)):
-        ax.text(v, y, f"  {v:.1f}  (n={n})", va="center", fontsize=8, color=MUTED)
-    ax.set_xlabel(f"mean {PRIMARY} per pull request", color=INK)
-    ax.set_xlim(0, g[f"{PRIMARY} mean"].max() * 1.35 or 1)
-    ax.set_title(f"Agent runs by {by}", color=INK, fontsize=11, loc="left")
+    """One panel per repository, on a shared scale."""
+    g = grouped(t, by, min_n)
+    repos = sorted(g["repo"].unique())
+    heights = [len(g[g["repo"] == r]) for r in repos]
+    fig, axes = plt.subplots(
+        len(repos), 1, figsize=(6.4, 0.36 * sum(heights) + 1.0 * len(repos)), sharex=True,
+        gridspec_kw={"height_ratios": heights}, squeeze=False,
+    )  # fmt: skip
+    top = g[f"{PRIMARY} mean"].max() * 1.4 or 1
+    for ax, repo in zip(axes[:, 0], repos, strict=True):
+        r = g[g["repo"] == repo].sort_values(f"{PRIMARY} mean")
+        style(ax)
+        ax.barh(r[by].astype(str), r[f"{PRIMARY} mean"], color=SERIES[0], height=0.6)
+        for y, (v, n) in enumerate(zip(r[f"{PRIMARY} mean"], r["n"], strict=True)):
+            ax.text(v, y, f"  {v:.1f}  (n={n})", va="center", fontsize=8, color=MUTED)
+        ax.set_xlim(0, top)
+        ax.set_title(repo, color=INK, fontsize=10, loc="left")
+    axes[-1, 0].set_xlabel(f"mean {PRIMARY} per pull request", color=INK)
+    fig.suptitle(f"Agent runs by {by}", color=INK, fontsize=11, x=0.02, ha="left")
     return save(fig, out / f"by_{by}.png")
 
 
@@ -263,13 +281,15 @@ def chart_weekly(t: pd.DataFrame, out: Path) -> str:
 def long_tail(t: pd.DataFrame, top: int) -> pd.DataFrame:
     cols = ["repo", "pr", "title", "author", "agent", "model", "record_type", "files", "agent_runs",
             "changes_requested", "comments", "commits_after_open", "hours_open"]  # fmt: skip
-    s = t.sort_values([PRIMARY, "changes_requested", "comments"], ascending=False).head(top)
+    """The `top` costliest pull requests of each repository."""
+    s = t.sort_values([PRIMARY, "changes_requested", "comments"], ascending=False).groupby("repo").head(top)
+    s = s.sort_values(["repo", PRIMARY], ascending=[True, False])
     s = s.assign(pr=[f"[#{n}]({u})" for n, u in zip(s["number"], s["url"], strict=True)],
                  title=s["title"].str.slice(0, 70))  # fmt: skip
     return s[cols]
 
 
-def write(t: pd.DataFrame, out: Path, since: dt.datetime, top: int = 25) -> Path:
+def write(t: pd.DataFrame, out: Path, since: dt.datetime, top: int = 15) -> Path:
     """Write README.md and its charts into `out`; return the Markdown file."""
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.png"):
@@ -288,7 +308,8 @@ def write(t: pd.DataFrame, out: Path, since: dt.datetime, top: int = 25) -> Path
         "",
         f"Pull requests opened from {since.date()} to {t['created'].max().date()} in "
         + ", ".join(f"{r} ({n})" for r, n in t["repo"].value_counts().items())
-        + ". Regenerate with `just pr-cost`; the method is in "
+        + ". Regenerate with `just pr-cost`. Headline findings, written by hand: [findings.md](findings.md). "
+        "The method is in "
         "[scripts/pr_cost.py](../../scripts/pr_cost.py) and [scripts/prcost/](../../scripts/prcost/).",
         "",
         f"The cost measure throughout is **`{PRIMARY}`**: runs of the agent workflows (review and "
@@ -305,6 +326,14 @@ def write(t: pd.DataFrame, out: Path, since: dt.datetime, top: int = 25) -> Path
         f"![concentration]({charts['concentration']})",
         "",
         f"![weekly]({charts['weekly']})",
+        "",
+        "## Rounds of requested changes",
+        "",
+        "Each review asking for changes is a round the author answers with commits, and each push "
+        "is reviewed again. Runs by the number of such rounds (5 and more together):",
+        "",
+        md_table(grouped(t.assign(rounds=t["changes_requested"].clip(upper=5).astype(str).replace("5", "5+")),
+                         "rounds", min_n=1).sort_values(["repo", "rounds"]), "{:.2f}"),  # fmt: skip
         "",
         "## Who wrote it: agent, model, author",
         "",
@@ -368,7 +397,7 @@ def write(t: pd.DataFrame, out: Path, since: dt.datetime, top: int = 25) -> Path
         "",
         md_table(reg, "{:.2f}"),
         "",
-        f"## The long tail: the {top} costliest pull requests",
+        f"## The long tail: the {top} costliest pull requests in each repository",
         "",
         md_table(long_tail(t, top)),
         "",

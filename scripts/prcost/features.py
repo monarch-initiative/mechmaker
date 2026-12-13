@@ -159,6 +159,20 @@ def find_agent(pr: dict, history_agents: list[str], has_trailer: bool) -> str:
     return "claude-code" if has_trailer else "unknown"
 
 
+def run_minutes_of(run: dict) -> float:
+    """A run's wall time: start to last update, capped at GitHub's six-hour job limit.
+
+    A run updated long after it ran (a re-run, a late status) would otherwise count those days.
+
+    >>> run_minutes_of({"run_started_at": "2026-12-01T01:00:00Z", "updated_at": "2026-12-01T01:04:30Z"})
+    4.5
+    >>> run_minutes_of({"run_started_at": "2026-12-01T01:00:00Z", "updated_at": "2026-12-09T01:00:00Z"})
+    360.0
+    """
+    seconds = (parse_time(run["updated_at"]) - parse_time(run["run_started_at"])).total_seconds()
+    return min(seconds / 60, 360.0)
+
+
 def login(node: dict | None) -> str:
     return (node or {}).get("login") or "ghost"
 
@@ -167,7 +181,7 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
     """The measures and features of one pull request, from its GraphQL node and its runs."""
     created = parse_time(pr["createdAt"])
     ended = parse_time(pr["closedAt"]) if pr["closedAt"] else now
-    files = pr["files"]["nodes"]
+    files = (pr["files"] or {"nodes": []})["nodes"]  # null for a pull request with an empty diff
     commits = [c["commit"] for c in pr["commits"]["nodes"]]
     comments = pr["comments"]["nodes"]
     reviews = pr["reviews"]["nodes"]
@@ -183,9 +197,7 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
             types[record_type(f["path"])] += f["additions"] + f["deletions"] + 1
     jobs = [m for c in comments for m in CLAUDE_JOB.findall(c["body"])]
     did_work = [r for r in runs if r["conclusion"] in ("success", "failure", "cancelled")]
-    run_minutes = sum(
-        (parse_time(r["updated_at"]) - parse_time(r["run_started_at"])).total_seconds() / 60 for r in did_work
-    )
+    run_minutes = sum(run_minutes_of(r) for r in did_work)
     labels = sorted(n["name"] for n in pr["labels"]["nodes"])
     return {
         "repo": repo.split("/")[1],
@@ -228,13 +240,16 @@ def pr_row(repo: str, pr: dict, runs: list[dict], now: dt.datetime) -> dict:
 def runs_by_pr(runs: dict, prs: dict) -> dict[int, list[dict]]:
     """Assign each run to a pull request.
 
-    A pull_request run names its pull request; Mech review runs are titled
-    "Review PR #N"; an issue_comment run (an `@claude` request) carries the
-    pull request's title, used when that title is unique.
+    A Mech review run is titled "Review PR #N", which settles it. Otherwise a
+    pull_request run lists its pull request, trusted only when it lists one:
+    GitHub also lists other pull requests that once shared the head branch.
+    An issue_comment run (an `@claude` request) carries the pull request's
+    title, used when that title is unique.
 
     >>> prs = {1: {"title": "Add X", "headRefName": "a"}, 2: {"title": "Add Y", "headRefName": "b"}}
     >>> runs = {10: {"pr_numbers": [1], "display_title": "Add X"},
-    ...         11: {"pr_numbers": [], "display_title": "Review PR #2"},
+    ...         11: {"pr_numbers": [1], "display_title": "Review PR #2"},
+    ...         14: {"pr_numbers": [1, 2], "display_title": "Something"},
     ...         12: {"pr_numbers": [], "display_title": "Add Y"},
     ...         13: {"pr_numbers": [], "display_title": "An issue"}}
     >>> {k: len(v) for k, v in runs_by_pr(runs, prs).items()}
@@ -245,13 +260,12 @@ def runs_by_pr(runs: dict, prs: dict) -> dict[int, list[dict]]:
     out: dict[int, list[dict]] = {}
     for r in runs.values():
         m = re.search(r"\bPR #(\d+)", r["display_title"] or "")
-        number = (
-            r["pr_numbers"][0]
-            if r["pr_numbers"]
-            else int(m.group(1))
-            if m
-            else by_title.get(r["display_title"])
-        )
+        if m:
+            number = int(m.group(1))
+        elif len(r["pr_numbers"]) == 1:
+            number = r["pr_numbers"][0]
+        else:
+            number = by_title.get(r["display_title"])
         if number is not None:
             out.setdefault(number, []).append(r)
     return out

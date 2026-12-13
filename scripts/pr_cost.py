@@ -67,7 +67,7 @@ def report_cmd(
     days: Days = 90,
     cache: Cache = CACHE,
     out: Annotated[Path, typer.Option(help="Folder for the report and its charts")] = OUT,
-    top: Annotated[int, typer.Option(help="How many of the costliest pull requests to list")] = 25,
+    top: Annotated[int, typer.Option(help="How many of the costliest PRs to list, per repository")] = 15,
 ) -> None:
     """Write the report from the cache: one row per pull request, stats and charts."""
     since = since_days(days)
