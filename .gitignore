@@ -10,3 +10,5 @@ docs/skills/
 docs/workflows.md
 docs/llms.txt
 docs/example/
+# scripts/pr_cost.py fetch
+.cache/

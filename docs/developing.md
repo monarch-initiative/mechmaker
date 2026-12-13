@@ -14,6 +14,7 @@
 | `example/` | Three Mechs made with the skills, with their answers and survey briefs |
 | `docs/`, `mkdocs.yml`, `scripts/gen_docs.py` | This site. Reference pages are generated |
 | `tests/` | Tests that generate sample Mechs and check them |
+| `scripts/pr_cost.py`, `scripts/prcost/`, `analysis/pr-cost/` | The review-cost analysis of agent-authored pull requests in Mechs, and its last report |
 
 ## Commands
 
@@ -27,7 +28,14 @@ just sync-examples    # bring the example Mechs in step with the template
 just check-env        # this machine's tools (--network: and services) a Mech needs
 just docs-serve       # this site, locally
 just docs-build       # this site, built strictly: a broken link fails
+just pr-cost          # review cost of agent PRs in aigr and dismech, into analysis/pr-cost/
 ```
+
+`just pr-cost` reads pull requests and agent workflow runs through `gh` into
+`.cache/pr-cost/` (not committed; a rerun fetches only what changed), then
+writes `analysis/pr-cost/README.md` and its charts. It works on any Mech:
+`uv run python scripts/pr_cost.py fetch <owner/name> --days 30`, then
+`report <owner/name>`. It calls no model.
 
 `docs-serve` and `docs-build` first install and build every example Mech
 (`just example-sites`), which needs the network.
