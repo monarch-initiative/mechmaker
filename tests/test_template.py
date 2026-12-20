@@ -684,6 +684,30 @@ def test_agents_that_read_untrusted_text_cannot_write(tmp_path):
                     assert f"Bash({tool}" not in args, (where, tool)
 
 
+@pytest.mark.parametrize(("path", "in_scope"), [
+    ("data/widgets/a.yaml", True),
+    ("history/records/a/x.yaml", True),
+    ("references_cache/PMID_1.md", True),
+    ("tests/data/portal_snapshot.json", True),
+    ("tests/data/sub/portal_snapshot.json", False),
+    ("tests/data/portal_snapshot.json.bak", False),
+    ("tests/data/fixture.json", False),
+    ("tests/test_records.py", False),
+    ("src/widgetmech/validate.py", False),
+])
+def test_curation_scope_allowlist(generated, path, in_scope):
+    """The scope step's own grep decides; generated test snapshots count as curation."""
+    name, answers, dest = generated
+    if name != "minimal":
+        return
+    qc = yaml.safe_load((dest / ".github" / "workflows" / "qc.yaml").read_text())
+    step = next(s for s in qc["jobs"]["qc"]["steps"] if s.get("name") == "Check curation PR scope")
+    allowed = re.search(r'^\s*allowed=(".+")$', step["run"], re.M).group(1)
+    path = path.replace("data/widgets", answers["records_dir"])
+    script = f'RECORDS_DIR={answers["records_dir"]}; allowed={allowed}; grep -Eq "$allowed" <<<"$1"'
+    assert (subprocess.run(["bash", "-c", script, "_", path]).returncode == 0) == in_scope
+
+
 def test_triage_applies_only_its_own_labels(tmp_path):
     dest = render(tmp_path / "triage", SCENARIOS["all-workflows"])
     jobs = yaml.safe_load((dest / ".github" / "workflows" / "triage.yaml").read_text())["jobs"]

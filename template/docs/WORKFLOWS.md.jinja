@@ -15,7 +15,7 @@ its secrets, and adapting its prompt.
 
 | Workflow | What it does |
 |---|---|
-| `qc.yaml` | The required check. Runs `just qc`. On a pull request, also checks terms and quotes for the records it changes, fails a curation PR that touches other files (the `scope-override` label allows it), and warns when a changed record has no new history record. |
+| `qc.yaml` | The required check. Runs `just qc`. On a pull request, also checks terms and quotes for the records it changes, fails a curation PR that touches files outside the records, `history/`, `cache/`, `references_cache/`, `curation/`, `research/` and generated test snapshots named `tests/data/<name>_snapshot.json` (the `scope-override` label allows it), and warns when a changed record has no new history record. |
 
 ## No agent
 
