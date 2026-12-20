@@ -45,8 +45,9 @@ jobs:
         run: just install
 
       # A PR that changes records should change only curation files, so a
-      # reviewer can read it as curation. Add the scope-override label to
-      # allow anything else.
+      # reviewer can read it as curation. A test snapshot that a recipe
+      # regenerates from the records, named tests/data/<name>_snapshot.json,
+      # counts as curation. Add the scope-override label to allow anything else.
       - name: Check curation PR scope
         if: github.event_name == 'pull_request'
         env:
@@ -64,7 +65,7 @@ jobs:
             echo "scope-override label present."
             exit 0
           fi
-          allowed="^(${RECORDS_DIR}/|history/|cache/|references_cache/|curation/|research/)"
+          allowed="^(${RECORDS_DIR}/|history/|cache/|references_cache/|curation/|research/|tests/data/[^/]+_snapshot\.json$)"
           outside=$(grep -Ev "$allowed" <<<"$files" || true)
           if [ -n "$outside" ]; then
             echo "::error title=Curation PR touches other files::Split these into another PR, or add the scope-override label:"
