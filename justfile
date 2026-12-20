@@ -51,3 +51,13 @@ sample dest:
 # Bring the example Mechs in step with the template (tests/test_examples.py checks it)
 sync-examples *names:
     uv run python scripts/sync_examples.py {{names}}
+
+# Doctests in the repository's own tooling
+doctest:
+    uv run pytest --doctest-modules scripts/prcost -q
+
+# Review cost of agent-authored PRs: fetch (cached, incremental) and write analysis/pr-cost/.
+# `just pr-cost --days 30`; other repositories: `uv run python scripts/pr_cost.py --help`
+pr-cost *args:
+    uv run python scripts/pr_cost.py fetch {{args}}
+    uv run python scripts/pr_cost.py report {{args}}
